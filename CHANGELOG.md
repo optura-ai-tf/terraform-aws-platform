@@ -6,6 +6,43 @@ form `aws/platform/vX.Y.Z`.
 
 ## Unreleased
 
+## 0.7.2 — 2026-11-13
+
+### Changed
+
+- **The EBS CSI driver's `csi-snapshotter` sidecar is off by default.** The
+  add-on runs it unless told otherwise, and without the VolumeSnapshot CRDs it
+  logs a watch error every few seconds. Applying this rolls the
+  `ebs-csi-controller` pods.
+  - **If you use VolumeSnapshots, set `ebs_csi_snapshotter_enabled = true`
+    before upgrading.** Otherwise snapshot creation and restore stop working.
+  - The add-on's `configuration_values` is now always set, so add-on config
+    changed outside Terraform (console or CLI) is replaced on the next apply.
+
+- **The Teleport agent runs the Enterprise image** (`teleport-ent-distroless`),
+  since Optura's Teleport Cloud cluster is Enterprise. The chart's `enterprise`
+  flag is set, and `teleport_agent_image` now sets the chart's `enterpriseImage`.
+  If you mirror the agent image, mirror `teleport-ent-distroless` and point
+  `teleport_agent_image` at it.
+- **`teleport_version` defaults to `18.11.7`** (was `18.5.1`), matching the
+  Teleport Cloud control plane. Agents must never be newer than it. Picks up
+  the Kubernetes Access RBAC bypass fix from 18.10.7. The agent pod restarts
+  on apply, so Teleport access to the cluster drops for about a minute.
+
+## 0.7.1 — 2026-11-05
+
+### Added
+
+- **`teleport_readonly` DB user** on every RDS/Aurora database, created by the
+  IAM bootstrap Job with `rds_iam` and `pg_read_all_data`, for read-only DB
+  access through Teleport. The SQL change re-runs the Job once.
+
+### Fixed
+
+- **The RDS bootstrap Job fails on SQL errors.** `psql` runs with
+  `ON_ERROR_STOP`, so a failed statement fails the Job (and the apply, which
+  waits for it) instead of logging success.
+
 ## 0.7.0 — 2026-10-27
 
 ### Changed

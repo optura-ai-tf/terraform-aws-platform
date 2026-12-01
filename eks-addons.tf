@@ -106,6 +106,12 @@ resource "aws_eks_addon" "ebs_csi_driver" {
   service_account_role_arn    = aws_iam_role.ebs_csi_driver.arn
   resolve_conflicts_on_update = "PRESERVE"
 
+  # The add-on runs csi-snapshotter by default; without the snapshot CRDs it
+  # logs a watch error every few seconds.
+  configuration_values = jsonencode({
+    sidecars = { snapshotter = { forceEnable = var.ebs_csi_snapshotter_enabled } }
+  })
+
   tags = local.common_tags
 
   depends_on = [

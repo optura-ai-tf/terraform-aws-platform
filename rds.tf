@@ -348,6 +348,20 @@ locals {
       -- rds_superuser allows managing user permissions and database operations
       GRANT rds_superuser TO teleport_admin;
 
+      -- Read-only user for Teleport (PHI read access)
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'teleport_readonly') THEN
+          CREATE USER teleport_readonly WITH LOGIN;
+          RAISE NOTICE 'Created user: teleport_readonly';
+        ELSE
+          ALTER ROLE teleport_readonly WITH LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB;
+        END IF;
+      END
+      $$;
+      GRANT rds_iam TO teleport_readonly;
+      GRANT pg_read_all_data TO teleport_readonly;
+
       -- Verify the setup
       SELECT
         r.rolname,
@@ -357,7 +371,7 @@ locals {
       FROM pg_roles r
       LEFT JOIN pg_auth_members am ON r.oid = am.member
       LEFT JOIN pg_roles m ON am.roleid = m.oid
-      WHERE r.rolname = 'teleport_admin'
+      WHERE r.rolname IN ('teleport_admin', 'teleport_readonly')
       GROUP BY r.rolname, r.rolcanlogin, r.rolcreaterole;
   SQL
 }
@@ -476,13 +490,14 @@ resource "kubernetes_job_v1" "rds_iam_bootstrap" {
                 exit 1
               fi
 
-              echo "RDS is ready! Creating teleport_admin user..."
-              psql -f /scripts/setup.sql
+              echo "RDS is ready! Creating Teleport users..."
+              psql -v ON_ERROR_STOP=1 -f /scripts/setup.sql
 
               echo "=========================================="
               echo "Bootstrap completed successfully!"
               echo "- Created 'teleport_admin' user with CREATEROLE and CREATEDB"
               echo "- Granted rds_iam and rds_superuser roles"
+              echo "- Created 'teleport_readonly' user with rds_iam and pg_read_all_data"
               echo "- IAM authentication enabled for Teleport"
               echo "- Master user 'psqladmin' unchanged"
               echo "=========================================="

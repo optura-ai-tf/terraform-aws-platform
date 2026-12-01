@@ -463,6 +463,15 @@ variable "cluster_public_subnets_enabled" {
   default     = false
 }
 
+# The aws-ebs-csi-driver add-on runs csi-snapshotter unless told otherwise.
+# Without the VolumeSnapshot CRDs (snapshot-controller add-on) it logs a watch
+# error every few seconds, so it is off by default.
+variable "ebs_csi_snapshotter_enabled" {
+  description = "Run the EBS CSI driver's csi-snapshotter sidecar. Enable only if the cluster has the VolumeSnapshot CRDs (e.g. the snapshot-controller add-on)."
+  type        = bool
+  default     = false
+}
+
 # EKS-managed add-ons default to the most-recent version for the cluster's
 # Kubernetes version. Pin any add-on here to hold a specific version instead —
 # e.g. to adopt an existing cluster with no version change, or to control
@@ -1487,9 +1496,9 @@ variable "teleport_ca_pin" {
 }
 
 variable "teleport_version" {
-  description = "Teleport version"
+  description = "teleport-kube-agent chart version. Must not be newer than the Teleport Cloud control plane."
   type        = string
-  default     = "18.5.1"
+  default     = "18.11.7"
 }
 
 variable "teleport_agent_chart_repository" {
@@ -1499,7 +1508,7 @@ variable "teleport_agent_chart_repository" {
 }
 
 variable "teleport_agent_image" {
-  description = "Container image reference for the Teleport agent (e.g. your-registry/teleport-distroless). Leave empty to use the chart's default image; set to pull from your own registry (required for egress-restricted clusters)."
+  description = "Container image reference for the Teleport agent (e.g. your-registry/teleport-ent-distroless, the Enterprise image). Leave empty to use the chart's default image; set to pull from your own registry (required for egress-restricted clusters)."
   type        = string
   default     = ""
 }

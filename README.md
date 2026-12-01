@@ -151,7 +151,7 @@ Always set these:
 | `environment` | yes | — | `dev`, `stg`, `uat`, or `prod` |
 | `region` | no | `us-east-1` | AWS region for all resources |
 | `project_name` | no | `optura` | Used in all resource names (`eks-{project_name}-{environment}`) |
-| `kubernetes_version` | no | `1.34` | EKS control-plane version |
+| `kubernetes_version` | no | `1.35` | EKS control-plane version |
 | `cluster_admin_arns` | recommended | `[]` | IAM user/role ARNs granted `system:masters`. Without this, only the deploying principal has cluster access. Supports AWS SSO roles. |
 | `api_server_authorized_cidrs` | no | `[]` (open) | Restrict API server access to specific CIDRs. Only applies when `private_cluster_enabled = false`. |
 
@@ -368,9 +368,9 @@ When using Teleport, configure:
 |---|---|---|---|
 | `teleport_proxy_address` | yes | `teleport.example.com:443` | The Teleport proxy to connect to |
 | `teleport_agent_chart_repository` | yes | — | Helm repo for the teleport-kube-agent chart (e.g. `https://charts.releases.teleport.dev`, or an OCI mirror). |
-| `teleport_agent_image` | no | — | Agent image; empty uses the chart's default. Set for a private-registry mirror. |
+| `teleport_agent_image` | no | — | Enterprise agent image (`teleport-ent-distroless`); empty uses the chart's default. Set for a private-registry mirror. |
 | `teleport_join_token` | yes | — | Agent join token. Set via `export TF_VAR_teleport_join_token="..."` — never commit it. |
-| `teleport_version` | no | `18.5.1` | Teleport agent version |
+| `teleport_version` | no | `18.11.7` | Teleport agent version; never newer than the Teleport Cloud control plane |
 | `teleport_ca_pin` | recommended (prod) | — | CA pin for secure agent joining |
 | `teleport_db_enabled` | no | `true` | Also enable Teleport database access for the provisioned databases. Requires `rds_enabled = true`. |
 | `teleport_gateway_ip` | no | `null` | Static egress IP; `hostAliases` route proxy traffic through it so the agent exits via one IP. |
@@ -1114,7 +1114,7 @@ edit between the markers — regenerate with the repository config.
 ## Requirements
 
 | Name | Version |
-|------|---------|
+| ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0 |
 | <a name="requirement_helm"></a> [helm](#requirement\_helm) | >= 3.0 |
@@ -1127,7 +1127,7 @@ edit between the markers — regenerate with the repository config.
 ## Providers
 
 | Name | Version |
-|------|---------|
+| ---- | ------- |
 | <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.0 |
 | <a name="provider_helm"></a> [helm](#provider\_helm) | >= 3.0 |
 | <a name="provider_http"></a> [http](#provider\_http) | >= 3.0 |
@@ -1145,7 +1145,7 @@ No modules.
 ## Resources
 
 | Name | Type |
-|------|------|
+| ---- | ---- |
 | [aws_acm_certificate.main](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/acm_certificate) | resource |
 | [aws_acm_certificate_validation.main](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/acm_certificate_validation) | resource |
 | [aws_cloudwatch_log_group.eks](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
@@ -1334,7 +1334,7 @@ No modules.
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_access_mode"></a> [access\_mode](#input\_access\_mode) | K8s API access mode (teleport or vpn) | `string` | `"teleport"` | no |
 | <a name="input_acm_certificate_arn"></a> [acm\_certificate\_arn](#input\_acm\_certificate\_arn) | ARN of existing ACM certificate (only used if acm\_create = false) | `string` | `null` | no |
 | <a name="input_acm_create"></a> [acm\_create](#input\_acm\_create) | Create new ACM certificate (false to use existing or skip) | `bool` | `false` | no |
@@ -1360,6 +1360,7 @@ No modules.
 | <a name="input_database_subnet_ids"></a> [database\_subnet\_ids](#input\_database\_subnet\_ids) | Existing database subnet IDs (one per AZ) to consume when create\_vpc = false and rds\_enabled = true. Ignored when create\_vpc = true. | `list(string)` | `[]` | no |
 | <a name="input_databases"></a> [databases](#input\_databases) | Map of named RDS PostgreSQL instances to provision. Each key becomes part of<br/>the cloud-side identifier. The "core" key is reserved for the legacy primary<br/>database and its on-cloud identifier is preserved (no -core suffix); every<br/>other key produces a suffixed instance (${base}-${each.key}).<br/><br/>Engine selection (per database):<br/>  - engine = "rds"               → standalone RDS PostgreSQL instance (default)<br/>  - engine = "aurora"            → Aurora PostgreSQL provisioned cluster<br/>  - engine = "aurora-serverless" → Aurora PostgreSQL Serverless v2 cluster<br/><br/>The "core" key defaults to "rds" so existing deployments are untouched.<br/>NOTE: switching an existing key between engine families (e.g. rds →<br/>aurora) is a DESTROY + RECREATE of the database — Terraform cannot morph<br/>an aws\_db\_instance into an aws\_rds\_cluster, and the data move is a<br/>separate snapshot-restore / DMS operation. Only switch engines on a<br/>database with no data you need to keep. See aws/README.md.<br/><br/>Per-entry overrides (all optional — fall back to top-level defaults when<br/>omitted):<br/>  - engine                    (string)  — "rds" \| "aurora" \| "aurora-serverless"<br/>  - engine\_version            (string)  — PostgreSQL engine version<br/>                                          (rds → var.rds\_engine\_version,<br/>                                           aurora* → var.aurora\_engine\_version)<br/>  - instance\_class            (string)  — instance class. RDS → var.rds\_instance\_class;<br/>                                          aurora → var.aurora\_instance\_class;<br/>                                          aurora-serverless forces "db.serverless".<br/>  - instance\_count            (number)  — Aurora cluster instances (writer + readers);<br/>                                          default 1. Ignored for engine = "rds".<br/>  - serverless\_min\_capacity   (number)  — Aurora Serverless v2 min ACUs<br/>                                          (default var.aurora\_serverless\_min\_capacity)<br/>  - serverless\_max\_capacity   (number)  — Aurora Serverless v2 max ACUs<br/>                                          (default var.aurora\_serverless\_max\_capacity)<br/>  - allocated\_storage         (number)  — Allocated storage in GB (RDS only; Aurora storage is managed)<br/>  - max\_allocated\_storage     (number)  — Storage autoscaling cap in GB (RDS only)<br/>  - multi\_az                  (bool)    — Multi-AZ deployment (RDS only; Aurora HA = instance\_count > 1)<br/>  - backup\_retention\_period   (number)  — Backup retention in days<br/>  - deletion\_protection       (bool)    — Enable deletion protection<br/>  - skip\_final\_snapshot       (bool)    — Skip final snapshot on destroy<br/>  - admin\_username            (string)  — Master username<br/>  - db\_name                   (string)  — Initial database name | <pre>map(object({<br/>    engine                  = optional(string, "rds")<br/>    engine_version          = optional(string)<br/>    instance_class          = optional(string)<br/>    instance_count          = optional(number)<br/>    serverless_min_capacity = optional(number)<br/>    serverless_max_capacity = optional(number)<br/>    allocated_storage       = optional(number)<br/>    max_allocated_storage   = optional(number)<br/>    multi_az                = optional(bool)<br/>    backup_retention_period = optional(number)<br/>    deletion_protection     = optional(bool)<br/>    skip_final_snapshot     = optional(bool)<br/>    admin_username          = optional(string)<br/>    db_name                 = optional(string)<br/>  }))</pre> | <pre>{<br/>  "core": {}<br/>}</pre> | no |
 | <a name="input_dedicated_node_sg_enabled"></a> [dedicated\_node\_sg\_enabled](#input\_dedicated\_node\_sg\_enabled) | Manage a dedicated node security group (aws\_security\_group.eks\_nodes) and attach it to pod ENIs (custom networking) and TGW node ingress. True (default) is the deployed behavior. When false, the SG and its rules are dropped and pod ENIs plus TGW ingress use the EKS-managed cluster security group that every node already carries. WARNING: flipping this from true to false on a cluster with pod\_isolation\_enabled = true requires a node recycle. The ENIConfig change only governs new pod ENIs, so already-running pods keep the old SG and would block its deletion (a DependencyViolation) until the nodes are recycled. See the module README migration note. | `bool` | `true` | no |
+| <a name="input_ebs_csi_snapshotter_enabled"></a> [ebs\_csi\_snapshotter\_enabled](#input\_ebs\_csi\_snapshotter\_enabled) | Run the EBS CSI driver's csi-snapshotter sidecar. Enable only if the cluster has the VolumeSnapshot CRDs (e.g. the snapshot-controller add-on). | `bool` | `false` | no |
 | <a name="input_ecr_encryption_type"></a> [ecr\_encryption\_type](#input\_ecr\_encryption\_type) | Encryption type (AES256 or KMS) | `string` | `"AES256"` | no |
 | <a name="input_ecr_image_tag_mutability"></a> [ecr\_image\_tag\_mutability](#input\_ecr\_image\_tag\_mutability) | Image tag mutability (MUTABLE or IMMUTABLE) | `string` | `"IMMUTABLE"` | no |
 | <a name="input_ecr_lifecycle_policy"></a> [ecr\_lifecycle\_policy](#input\_ecr\_lifecycle\_policy) | Lifecycle policy configuration | <pre>object({<br/>    keep_prod_images   = number<br/>    keep_latest_images = number<br/>    expire_untagged    = number<br/>  })</pre> | <pre>{<br/>  "expire_untagged": 3,<br/>  "keep_latest_images": 3,<br/>  "keep_prod_images": 5<br/>}</pre> | no |
@@ -1427,13 +1428,13 @@ No modules.
 | <a name="input_storage_logging_service_account"></a> [storage\_logging\_service\_account](#input\_storage\_logging\_service\_account) | Kubernetes service account name for logging access | `string` | `"loki"` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Common tags applied to all resources | `map(string)` | `{}` | no |
 | <a name="input_teleport_agent_chart_repository"></a> [teleport\_agent\_chart\_repository](#input\_teleport\_agent\_chart\_repository) | Helm repository for the teleport-kube-agent chart (e.g. https://charts.releases.teleport.dev or oci://your-registry/charts). Required when access\_mode = teleport — supply your own. | `string` | `""` | no |
-| <a name="input_teleport_agent_image"></a> [teleport\_agent\_image](#input\_teleport\_agent\_image) | Container image reference for the Teleport agent (e.g. your-registry/teleport-distroless). Leave empty to use the chart's default image; set to pull from your own registry (required for egress-restricted clusters). | `string` | `""` | no |
+| <a name="input_teleport_agent_image"></a> [teleport\_agent\_image](#input\_teleport\_agent\_image) | Container image reference for the Teleport agent (e.g. your-registry/teleport-ent-distroless, the Enterprise image). Leave empty to use the chart's default image; set to pull from your own registry (required for egress-restricted clusters). | `string` | `""` | no |
 | <a name="input_teleport_ca_pin"></a> [teleport\_ca\_pin](#input\_teleport\_ca\_pin) | Teleport CA pin (optional, recommended for prod) | `string` | `null` | no |
 | <a name="input_teleport_db_enabled"></a> [teleport\_db\_enabled](#input\_teleport\_db\_enabled) | Enable Teleport database service for RDS | `bool` | `true` | no |
 | <a name="input_teleport_gateway_ip"></a> [teleport\_gateway\_ip](#input\_teleport\_gateway\_ip) | Static IP of the egress gateway proxy. When set, hostAliases route the Teleport proxy hostname through this IP so all agent traffic exits via a single static IP. Defaults to null (disabled) — supply your deployment's egress IP. | `string` | `null` | no |
 | <a name="input_teleport_join_token"></a> [teleport\_join\_token](#input\_teleport\_join\_token) | Teleport agent join token (used for all services: kube, app, db, discovery) | `string` | `null` | no |
 | <a name="input_teleport_proxy_address"></a> [teleport\_proxy\_address](#input\_teleport\_proxy\_address) | Teleport proxy address as host:port (required when access\_mode = teleport). Defaults to empty — supply your own Teleport proxy. | `string` | `""` | no |
-| <a name="input_teleport_version"></a> [teleport\_version](#input\_teleport\_version) | Teleport version | `string` | `"18.5.1"` | no |
+| <a name="input_teleport_version"></a> [teleport\_version](#input\_teleport\_version) | teleport-kube-agent chart version. Must not be newer than the Teleport Cloud control plane. | `string` | `"18.11.7"` | no |
 | <a name="input_tfc_agent_enabled"></a> [tfc\_agent\_enabled](#input\_tfc\_agent\_enabled) | Deploy Terraform Cloud Agent for private cluster access | `bool` | `false` | no |
 | <a name="input_tfc_agent_token"></a> [tfc\_agent\_token](#input\_tfc\_agent\_token) | Terraform Cloud Agent token (sensitive, set via TF\_VAR\_tfc\_agent\_token) | `string` | `null` | no |
 | <a name="input_tfc_agent_version"></a> [tfc\_agent\_version](#input\_tfc\_agent\_version) | TFC Agent container image tag | `string` | `"1.28.5"` | no |
@@ -1451,7 +1452,7 @@ No modules.
 ## Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | <a name="output_access_mode"></a> [access\_mode](#output\_access\_mode) | Current K8s API access mode |
 | <a name="output_acm_certificate_arn"></a> [acm\_certificate\_arn](#output\_acm\_certificate\_arn) | ARN of the ACM certificate (created or existing, null if not configured) |
 | <a name="output_acm_certificate_domain"></a> [acm\_certificate\_domain](#output\_acm\_certificate\_domain) | Domain name of the ACM certificate (as specified in acm\_domain\_name) |
