@@ -19,7 +19,7 @@
 locals {
   karpenter_count = var.karpenter_enabled ? 1 : 0
 
-  pod_identity_agent_required = length(var.pod_identity_roles) > 0 || var.karpenter_enabled
+  pod_identity_agent_required = length(local.pod_identity_roles) > 0 || var.karpenter_enabled
 }
 
 # --- Node role: assumed by Karpenter-launched instances ---

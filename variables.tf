@@ -1597,6 +1597,46 @@ variable "private_cluster_enabled" {
 # resources. The Pod Identity Agent addon is installed automatically
 # whenever pod_identity_roles is non-empty (see eks-addons.tf).
 
+variable "bedrock_enabled" {
+  description = <<-EOT
+    Create the Pod Identity role for the platform's `core/intent`
+    ServiceAccount with the permissions it needs for Amazon Bedrock:
+    - bedrock:InvokeModel / InvokeModelWithResponseStream on foundation
+      models (any Region) and this account's inference profiles,
+    - the Bedrock Marketplace subscription actions,
+    - bedrock-agentcore:InvokeWebSearch (web search),
+    - bedrock-agentcore:Start/Invoke/StopCodeInterpreterSession on the
+      AWS-managed and this account's code interpreters (code execution).
+
+    If pod_identity_roles already has an `intent` entry with
+    policy_statements, these statements are added to it (its namespace and
+    service_account are kept). If that entry sets role_arn, it is left
+    unchanged and you grant these permissions on your own role.
+  EOT
+  type        = bool
+  default     = false
+
+  # EKS allows one association per ServiceAccount, so a second key bound to
+  # core/intent would fail only at apply.
+  validation {
+    condition = !var.bedrock_enabled || alltrue([
+      for k, v in var.pod_identity_roles : k == "intent" || !(
+        v.namespace == try(var.pod_identity_roles["intent"].namespace, "core") &&
+        v.service_account == try(var.pod_identity_roles["intent"].service_account, "intent")
+      )
+    ])
+    error_message = "bedrock_enabled binds the `intent` entry's ServiceAccount (core/intent by default). Another pod_identity_roles key binds the same ServiceAccount: remove it or merge it into `intent`."
+  }
+
+  # IAM rejects a policy with duplicate Sids.
+  validation {
+    condition = !var.bedrock_enabled || alltrue([
+      for s in try(var.pod_identity_roles["intent"].policy_statements, []) : !contains([for b in local.bedrock_policy_statements : b.sid], s.sid)
+    ])
+    error_message = "pod_identity_roles[\"intent\"].policy_statements must not reuse the built-in Sids (PlatformBedrockInvoke, PlatformBedrockMarketplace, PlatformAgentCoreWebSearch, PlatformAgentCoreCodeInterpreter) when bedrock_enabled."
+  }
+}
+
 variable "pod_identity_roles" {
   description = <<-EOT
     Map of service names to Pod Identity configurations. Each entry
@@ -1810,6 +1850,75 @@ variable "irsa_roles" {
   validation {
     condition     = alltrue([for k, v in var.irsa_roles : length(v.service_account) > 0 && !strcontains(v.service_account, "*") && !strcontains(v.service_account, "?")])
     error_message = "irsa_roles[].service_account must be a non-empty exact name — wildcards (`*` or `?`) are not allowed. An empty value produces a trust-policy `:sub` of `system:serviceaccount:<ns>:` which never matches a real ServiceAccount; a wildcard like `*` produces `system:serviceaccount:<ns>:*` which grants ANY ServiceAccount in the matching namespaces, defeating the per-SA blast-radius isolation. Use `namespace_pattern` for wildcard matching."
+  }
+}
+
+# ===== Bedrock AgentCore Web Search =====
+
+variable "agentcore_web_search_enabled" {
+  description = <<-EOT
+    Create a Bedrock AgentCore Gateway (AWS_IAM, MCP) with the AWS web-search
+    connector as its target, for a LiteLLM proxy's `agentcore` search provider.
+    Its MCP URL is the `agentcore_web_search_gateway_url` output. AgentCore Web
+    Search is not offered in every region; check before enabling.
+  EOT
+  type        = bool
+  default     = false
+}
+
+variable "agentcore_web_search_connector_version" {
+  description = "Version of the AgentCore web-search connector. 1.2.0 and later accept per-request domain and published-date filters."
+  type        = string
+  default     = "1.3.0"
+}
+
+variable "agentcore_web_search_pod_identity_roles" {
+  description = "Pod Identity roles that may call the web search gateway (bedrock-agentcore:InvokeGateway on that gateway only): keys of pod_identity_roles, or `intent` when bedrock_enabled creates it. Each must be a role this module creates, not a role_arn binding."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for k in var.agentcore_web_search_pod_identity_roles : contains(keys(local.pod_identity_managed), k)])
+    error_message = "Each agentcore_web_search_pod_identity_roles entry must be a Pod Identity role this module creates: a pod_identity_roles key that sets policy_statements (not role_arn), or `intent` when bedrock_enabled is true."
+  }
+
+  # IAM rejects a policy with duplicate Sids, but only at apply.
+  validation {
+    condition = alltrue([
+      for k in var.agentcore_web_search_pod_identity_roles :
+      !contains([for s in try(local.pod_identity_roles[k].policy_statements, []) : s.sid], "AgentCoreWebSearchGateway")
+    ])
+    error_message = "A role named in agentcore_web_search_pod_identity_roles must not use the Sid AgentCoreWebSearchGateway in its own policy_statements: the module adds a statement with that Sid."
+  }
+
+  validation {
+    condition     = var.agentcore_web_search_enabled || length(var.agentcore_web_search_pod_identity_roles) == 0
+    error_message = "agentcore_web_search_pod_identity_roles has no effect unless agentcore_web_search_enabled is true."
+  }
+}
+
+variable "agentcore_web_search_irsa_roles" {
+  description = "Keys of irsa_roles that may call the web search gateway (bedrock-agentcore:InvokeGateway on that gateway only)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for k in var.agentcore_web_search_irsa_roles : contains(keys(var.irsa_roles), k)])
+    error_message = "Each agentcore_web_search_irsa_roles entry must be an irsa_roles key."
+  }
+
+  # IAM rejects a policy with duplicate Sids, but only at apply.
+  validation {
+    condition = alltrue([
+      for k in var.agentcore_web_search_irsa_roles :
+      !contains([for s in try(var.irsa_roles[k].policy_statements, []) : s.sid], "AgentCoreWebSearchGateway")
+    ])
+    error_message = "A role named in agentcore_web_search_irsa_roles must not use the Sid AgentCoreWebSearchGateway in its own policy_statements: the module adds a statement with that Sid."
+  }
+
+  validation {
+    condition     = var.agentcore_web_search_enabled || length(var.agentcore_web_search_irsa_roles) == 0
+    error_message = "agentcore_web_search_irsa_roles has no effect unless agentcore_web_search_enabled is true."
   }
 }
 

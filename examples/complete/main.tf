@@ -11,7 +11,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 6.0"
+      version = ">= 6.63"
     }
   }
 }
@@ -188,4 +188,8 @@ module "platform" {
       logging = { enabled = true, only_blocked = true }
     }
   }
+
+  # Pod Identity role for core/intent: Bedrock invoke, Marketplace
+  # subscriptions, and AgentCore web search and code interpreter.
+  bedrock_enabled = true
 }

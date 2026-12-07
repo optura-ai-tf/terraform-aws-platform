@@ -6,6 +6,38 @@ form `aws/platform/vX.Y.Z`.
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-07
+
+### Added
+
+- **`bedrock_enabled` creates the `core/intent` Bedrock role.** Off by default.
+  When on, the module creates the Pod Identity role for `core/intent` with
+  Bedrock invoke, the Bedrock Marketplace subscription actions, and the
+  AgentCore actions for web search (`bedrock-agentcore:InvokeWebSearch`) and
+  code execution (`bedrock-agentcore:Start/Invoke/StopCodeInterpreterSession`).
+  - If `pod_identity_roles` already has an `intent` entry with
+    `policy_statements`, the statements are added to it. Its IAM policy
+    changes in place on the next apply; the role and association stay.
+  - An `intent` entry with `role_arn` is left unchanged.
+- **Opt-in Bedrock AgentCore web search gateway**
+  (`agentcore_web_search_enabled`, default `false`). Creates an AgentCore
+  Gateway (AWS_IAM, MCP) with the AWS `web-search` connector as its target, and
+  the gateway's own role. A LiteLLM proxy's `agentcore` search provider calls
+  it; the URL is the `agentcore_web_search_gateway_url` output.
+  - `agentcore_web_search_pod_identity_roles` and
+    `agentcore_web_search_irsa_roles` name the workload roles that may call it.
+    Each role's own policy gets `bedrock-agentcore:InvokeGateway` on this
+    gateway, changed in place on the next apply. The built-in `intent` role
+    from `bedrock_enabled` can be named too.
+  - No resources change for roots that leave it off.
+
+### Changed
+
+- **The AWS provider floor is `>= 6.63`** (was `>= 6.0`), the first release
+  with the AgentCore gateway connector target. Terraform checks every resource
+  type against the provider even when the feature is off, so a root whose lock
+  file pins an older 6.x must run `terraform init -upgrade` before upgrading.
+
 ## 0.7.2 — 2026-11-13
 
 ### Changed

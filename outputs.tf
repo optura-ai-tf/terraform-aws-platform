@@ -365,9 +365,9 @@ output "cluster_access_mode" {
 # ===== Pod Identity =====
 
 output "pod_identity" {
-  description = "Pod Identity configuration per service — role ARNs and associations (one entry per pod_identity_roles key). policy_arn is null for entries that bind an externally-managed role via role_arn."
+  description = "Pod Identity configuration per service — role ARNs and associations (one entry per pod_identity_roles key, plus `intent` when bedrock_enabled). policy_arn is null for entries that bind an externally-managed role via role_arn."
   value = {
-    for name, config in var.pod_identity_roles : name => {
+    for name, config in local.pod_identity_roles : name => {
       # Managed entries resolve to the created role/policy; external (role_arn)
       # entries have no module-managed role or policy — hence coalesce/try.
       role_arn        = coalesce(config.role_arn, try(aws_iam_role.pod_identity[name].arn, null))
@@ -398,6 +398,18 @@ output "irsa" {
       sub_pattern       = "system:serviceaccount:${config.namespace_pattern}:${config.service_account}"
     }
   }
+}
+
+# ===== Bedrock AgentCore Web Search =====
+
+output "agentcore_web_search_gateway_url" {
+  description = "MCP URL of the AgentCore web search gateway, for a LiteLLM `search_tools` entry's api_base. Null when agentcore_web_search_enabled is false."
+  value       = try(aws_bedrockagentcore_gateway.web_search[0].gateway_url, null)
+}
+
+output "agentcore_web_search_gateway_arn" {
+  description = "ARN of the AgentCore web search gateway. Null when agentcore_web_search_enabled is false."
+  value       = try(aws_bedrockagentcore_gateway.web_search[0].gateway_arn, null)
 }
 
 # ===== WAF =====

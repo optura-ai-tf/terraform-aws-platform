@@ -1,7 +1,8 @@
 # =============================================================================
 # EKS Pod Identity — IAM Roles, Policies, and Associations
 #
-# Each entry in var.pod_identity_roles creates an EKS Pod Identity Association
+# Each entry in local.pod_identity_roles (var.pod_identity_roles plus the
+# built-in `intent` entry when bedrock_enabled) creates an EKS Pod Identity Association
 # (namespace + ServiceAccount → IAM role). Entries with policy_statements are
 # fully managed here: this module also creates the IAM role (trusted by
 # pods.eks.amazonaws.com) and its IAM policy. Entries with role_arn bind to a
@@ -17,9 +18,65 @@
 # =============================================================================
 
 locals {
+  # Built-in permissions for the platform's `core/intent` workload when
+  # bedrock_enabled: Bedrock model invocation, Bedrock Marketplace
+  # subscriptions, and AgentCore web search and code interpreter.
+  bedrock_policy_statements = [
+    {
+      sid     = "PlatformBedrockInvoke"
+      effect  = "Allow"
+      actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+      resources = [
+        "arn:aws:bedrock:*::foundation-model/*",
+        "arn:aws:bedrock:*:${data.aws_caller_identity.current.account_id}:inference-profile/*",
+        "arn:aws:bedrock:*:${data.aws_caller_identity.current.account_id}:application-inference-profile/*",
+      ]
+      conditions = []
+    },
+    {
+      sid    = "PlatformBedrockMarketplace"
+      effect = "Allow"
+      # Subscribe lets the first invoke of a Marketplace model enable it. It is
+      # account-wide: Marketplace actions have no resource-level scoping.
+      actions    = ["aws-marketplace:ViewSubscriptions", "aws-marketplace:Subscribe"]
+      resources  = ["*"]
+      conditions = []
+    },
+    {
+      sid        = "PlatformAgentCoreWebSearch"
+      effect     = "Allow"
+      actions    = ["bedrock-agentcore:InvokeWebSearch"]
+      resources  = ["arn:aws:bedrock-agentcore:*:aws:tool/web-search*"]
+      conditions = []
+    },
+    {
+      sid     = "PlatformAgentCoreCodeInterpreter"
+      effect  = "Allow"
+      actions = ["bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:InvokeCodeInterpreter", "bedrock-agentcore:StopCodeInterpreterSession"]
+      # The AWS-managed aws.codeinterpreter.v1 and custom interpreters in this account.
+      resources  = ["arn:aws:bedrock-agentcore:*:aws:code-interpreter/*", "arn:aws:bedrock-agentcore:*:${data.aws_caller_identity.current.account_id}:code-interpreter-custom/*"]
+      conditions = []
+    },
+  ]
+
+  # A caller-defined `intent` entry that binds its own role (role_arn) is left
+  # alone. Otherwise the built-in statements are added to the caller's.
+  bedrock_intent_role = (
+    var.bedrock_enabled && try(var.pod_identity_roles["intent"].role_arn, null) == null ? {
+      intent = {
+        namespace         = try(var.pod_identity_roles["intent"].namespace, "core")
+        service_account   = try(var.pod_identity_roles["intent"].service_account, "intent")
+        role_arn          = null
+        policy_statements = concat(try(var.pod_identity_roles["intent"].policy_statements, []), local.bedrock_policy_statements)
+      }
+    } : {}
+  )
+
+  pod_identity_roles = merge(var.pod_identity_roles, local.bedrock_intent_role)
+
   # Entries this module fully manages (creates IAM role + policy). Entries that
   # set role_arn instead bind to an externally-managed role — association only.
-  pod_identity_managed = { for k, v in var.pod_identity_roles : k => v if v.role_arn == null }
+  pod_identity_managed = { for k, v in local.pod_identity_roles : k => v if v.role_arn == null }
 }
 
 # --- IAM Role per service ---
@@ -76,7 +133,10 @@ resource "aws_iam_policy" "pod_identity" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      for stmt in each.value.policy_statements : merge(
+      for stmt in concat(
+        each.value.policy_statements,
+        contains(var.agentcore_web_search_pod_identity_roles, each.key) ? local.agentcore_web_search_statements : [],
+        ) : merge(
         {
           Sid      = stmt.sid
           Effect   = stmt.effect
@@ -112,7 +172,7 @@ resource "aws_iam_role_policy_attachment" "pod_identity" {
 # credentials into pods running under that ServiceAccount.
 
 resource "aws_eks_pod_identity_association" "pod_identity" {
-  for_each = var.pod_identity_roles
+  for_each = local.pod_identity_roles
 
   cluster_name    = aws_eks_cluster.main.name
   namespace       = each.value.namespace

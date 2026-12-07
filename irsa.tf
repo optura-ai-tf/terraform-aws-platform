@@ -82,7 +82,10 @@ resource "aws_iam_policy" "irsa" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      for stmt in each.value.policy_statements : merge(
+      for stmt in concat(
+        each.value.policy_statements,
+        contains(var.agentcore_web_search_irsa_roles, each.key) ? local.agentcore_web_search_statements : [],
+        ) : merge(
         {
           Sid      = stmt.sid
           Effect   = stmt.effect

@@ -128,7 +128,7 @@ API without a public endpoint.
 
 ### Provider versions
 
-The module pins **permissive `>=` floors** (Terraform `>= 1.9.0`, AWS `>= 6.0`,
+The module pins **permissive `>=` floors** (Terraform `>= 1.9.0`, AWS `>= 6.63`,
 Kubernetes `>= 2.30`, Helm `>= 3.0`, plus `random`, `http`, `local`). Consumers
 pin **exact** versions in their own root `.terraform.lock.hcl` so builds are
 reproducible. Do not rely on the module to lock a specific provider patch — that
@@ -602,6 +602,58 @@ be populated on the same cluster.
   Identity Association. Bindings require an **exact** `(namespace, service_account)`
   match — the AWS API does not support wildcards. A non-empty map also installs the
   Pod Identity Agent addon. For wildcard namespaces, use `irsa_roles` instead.
+
+### Feature: Bedrock workload identity (`bedrock_enabled`)
+
+Default: **off**. Set `bedrock_enabled = true` to create the Pod Identity role for
+the platform's `core/intent` ServiceAccount. It grants:
+
+| Statement | Actions | Used for |
+|---|---|---|
+| `PlatformBedrockInvoke` | `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream` on foundation models and this account's inference profiles and application inference profiles | Model calls |
+| `PlatformBedrockMarketplace` | `aws-marketplace:ViewSubscriptions`, `Subscribe` | Marketplace models |
+| `PlatformAgentCoreWebSearch` | `bedrock-agentcore:InvokeWebSearch` | Web search on Bedrock |
+| `PlatformAgentCoreCodeInterpreter` | `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter`, `StopCodeInterpreterSession` on the AWS-managed and this account's code interpreters | Code execution on Bedrock |
+
+If `pod_identity_roles` already has an `intent` entry with `policy_statements`, the
+module adds these statements to it and keeps its namespace and ServiceAccount. If that
+entry sets `role_arn`, the module leaves it unchanged: grant these permissions on your
+own role.
+
+`aws-marketplace:Subscribe` is account-wide: Marketplace actions have no resource-level
+scoping, so the pod can subscribe the account to any Marketplace product. The module
+does not grant `Unsubscribe`.
+
+`bedrock_enabled` manages `core/intent` under the `intent` key. A plan fails if another
+`pod_identity_roles` key binds the same ServiceAccount as `intent`, or if the caller's `intent` statements
+reuse a built-in Sid.
+
+The pods must also reach the `bedrock-runtime` and `bedrock-agentcore` endpoints in the
+Region.
+
+### Feature: AgentCore web search gateway (`agentcore_web_search_enabled`)
+
+Default: **off** — nothing is created and existing deployments are unaffected.
+
+Set `agentcore_web_search_enabled = true` to create a Bedrock AgentCore Gateway
+(AWS_IAM, MCP) with the AWS `web-search` connector as its one target. A LiteLLM
+proxy's `agentcore` search provider calls the gateway, SigV4-signed with its
+workload role. AgentCore Web Search is not offered in every region.
+
+```hcl
+agentcore_web_search_enabled            = true
+agentcore_web_search_pod_identity_roles = ["litellm"]
+```
+
+- Name the calling roles in `agentcore_web_search_pod_identity_roles` or
+  `agentcore_web_search_irsa_roles` (keys of `pod_identity_roles` /
+  `irsa_roles`). Each gets `bedrock-agentcore:InvokeGateway` on this gateway
+  only, added to the role's own policy (changed in place, no role replacement).
+- Where the proxy runs under the `core/intent` ServiceAccount, name `intent`.
+  That works with a caller-defined `intent` entry and with the built-in one
+  from `bedrock_enabled`.
+- Put the `agentcore_web_search_gateway_url` output in the proxy's
+  `search_tools` entry as `api_base`.
 
 ### Feature: Transit Gateway (`transit_gateway_id`)
 
@@ -1116,7 +1168,7 @@ edit between the markers — regenerate with the repository config.
 | Name | Version |
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0 |
-| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.63 |
 | <a name="requirement_helm"></a> [helm](#requirement\_helm) | >= 3.0 |
 | <a name="requirement_http"></a> [http](#requirement\_http) | >= 3.0 |
 | <a name="requirement_kubectl"></a> [kubectl](#requirement\_kubectl) | ~> 1.14 |
@@ -1128,7 +1180,7 @@ edit between the markers — regenerate with the repository config.
 
 | Name | Version |
 | ---- | ------- |
-| <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.0 |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | >= 6.63 |
 | <a name="provider_helm"></a> [helm](#provider\_helm) | >= 3.0 |
 | <a name="provider_http"></a> [http](#provider\_http) | >= 3.0 |
 | <a name="provider_kubectl"></a> [kubectl](#provider\_kubectl) | ~> 1.14 |
@@ -1148,6 +1200,8 @@ No modules.
 | ---- | ---- |
 | [aws_acm_certificate.main](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/acm_certificate) | resource |
 | [aws_acm_certificate_validation.main](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/acm_certificate_validation) | resource |
+| [aws_bedrockagentcore_gateway.web_search](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/bedrockagentcore_gateway) | resource |
+| [aws_bedrockagentcore_gateway_target.web_search](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/bedrockagentcore_gateway_target) | resource |
 | [aws_cloudwatch_log_group.eks](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
 | [aws_cloudwatch_log_group.waf](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
 | [aws_cloudwatch_log_resource_policy.waf](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_resource_policy) | resource |
@@ -1193,6 +1247,8 @@ No modules.
 | [aws_iam_role.rds_monitoring](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.storage](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.teleport_db_agent](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
+| [aws_iam_role.web_search_gateway](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
+| [aws_iam_role_policy.web_search_gateway](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy_attachment.aws_lb_controller](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_iam_role_policy_attachment.cluster_autoscaler](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_iam_role_policy_attachment.ebs_csi_driver](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
@@ -1342,12 +1398,17 @@ No modules.
 | <a name="input_acm_route53_zone_id"></a> [acm\_route53\_zone\_id](#input\_acm\_route53\_zone\_id) | Route53 hosted zone ID for DNS validation (required for automatic DNS validation) | `string` | `null` | no |
 | <a name="input_acm_subject_alternative_names"></a> [acm\_subject\_alternative\_names](#input\_acm\_subject\_alternative\_names) | Additional domain names for the certificate (e.g., ['*.example.com', 'www.example.com']) | `list(string)` | `[]` | no |
 | <a name="input_acm_validation_method"></a> [acm\_validation\_method](#input\_acm\_validation\_method) | Certificate validation method (DNS or EMAIL) | `string` | `"DNS"` | no |
+| <a name="input_agentcore_web_search_connector_version"></a> [agentcore\_web\_search\_connector\_version](#input\_agentcore\_web\_search\_connector\_version) | Version of the AgentCore web-search connector. 1.2.0 and later accept per-request domain and published-date filters. | `string` | `"1.3.0"` | no |
+| <a name="input_agentcore_web_search_enabled"></a> [agentcore\_web\_search\_enabled](#input\_agentcore\_web\_search\_enabled) | Create a Bedrock AgentCore Gateway (AWS\_IAM, MCP) with the AWS web-search<br/>connector as its target, for a LiteLLM proxy's `agentcore` search provider.<br/>Its MCP URL is the `agentcore_web_search_gateway_url` output. AgentCore Web<br/>Search is not offered in every region; check before enabling. | `bool` | `false` | no |
+| <a name="input_agentcore_web_search_irsa_roles"></a> [agentcore\_web\_search\_irsa\_roles](#input\_agentcore\_web\_search\_irsa\_roles) | Keys of irsa\_roles that may call the web search gateway (bedrock-agentcore:InvokeGateway on that gateway only). | `list(string)` | `[]` | no |
+| <a name="input_agentcore_web_search_pod_identity_roles"></a> [agentcore\_web\_search\_pod\_identity\_roles](#input\_agentcore\_web\_search\_pod\_identity\_roles) | Pod Identity roles that may call the web search gateway (bedrock-agentcore:InvokeGateway on that gateway only): keys of pod\_identity\_roles, or `intent` when bedrock\_enabled creates it. Each must be a role this module creates, not a role\_arn binding. | `list(string)` | `[]` | no |
 | <a name="input_api_server_authorized_cidrs"></a> [api\_server\_authorized\_cidrs](#input\_api\_server\_authorized\_cidrs) | Authorized CIDR blocks for API server access (only applies when private\_cluster\_enabled = false, empty = open) | `list(string)` | `[]` | no |
 | <a name="input_aurora_engine_version"></a> [aurora\_engine\_version](#input\_aurora\_engine\_version) | Aurora PostgreSQL engine version, aligned to the PostgreSQL 17 major (matching var.rds\_engine\_version). Aurora and RDS never share an exact minor, so this tracks the major; confirm the exact minor available in your Region with `aws rds describe-db-engine-versions --engine aurora-postgresql`. | `string` | `"17.9"` | no |
 | <a name="input_aurora_instance_class"></a> [aurora\_instance\_class](#input\_aurora\_instance\_class) | Instance class for Aurora provisioned (engine = "aurora") cluster instances. Ignored for aurora-serverless (forced to db.serverless). | `string` | `"db.t4g.medium"` | no |
 | <a name="input_aurora_serverless_max_capacity"></a> [aurora\_serverless\_max\_capacity](#input\_aurora\_serverless\_max\_capacity) | Aurora Serverless v2 maximum capacity in ACUs. | `number` | `4` | no |
 | <a name="input_aurora_serverless_min_capacity"></a> [aurora\_serverless\_min\_capacity](#input\_aurora\_serverless\_min\_capacity) | Aurora Serverless v2 minimum capacity in ACUs (0.5 increments). 0 allows scale-to-zero pause on supported versions. | `number` | `0.5` | no |
 | <a name="input_aws_lb_controller_version"></a> [aws\_lb\_controller\_version](#input\_aws\_lb\_controller\_version) | AWS Load Balancer Controller Helm chart version | `string` | `"1.16.0"` | no |
+| <a name="input_bedrock_enabled"></a> [bedrock\_enabled](#input\_bedrock\_enabled) | Create the Pod Identity role for the platform's `core/intent`<br/>ServiceAccount with the permissions it needs for Amazon Bedrock:<br/>- bedrock:InvokeModel / InvokeModelWithResponseStream on foundation<br/>  models (any Region) and this account's inference profiles,<br/>- the Bedrock Marketplace subscription actions,<br/>- bedrock-agentcore:InvokeWebSearch (web search),<br/>- bedrock-agentcore:Start/Invoke/StopCodeInterpreterSession on the<br/>  AWS-managed and this account's code interpreters (code execution).<br/><br/>If pod\_identity\_roles already has an `intent` entry with<br/>policy\_statements, these statements are added to it (its namespace and<br/>service\_account are kept). If that entry sets role\_arn, it is left<br/>unchanged and you grant these permissions on your own role. | `bool` | `false` | no |
 | <a name="input_cluster_admin_arns"></a> [cluster\_admin\_arns](#input\_cluster\_admin\_arns) | List of IAM user/role ARNs to grant cluster admin access (system:masters). Empty list = no additional admins. Supports AWS SSO roles. | `list(string)` | `[]` | no |
 | <a name="input_cluster_authentication_mode"></a> [cluster\_authentication\_mode](#input\_cluster\_authentication\_mode) | How IAM principals are granted access to the cluster.<br/><br/>- CONFIG\_MAP      aws-auth ConfigMap only (default; what every existing<br/>                  cluster uses).<br/>- API             EKS access entries only. aws-auth is ignored by the<br/>                  cluster — do not pick this for a cluster whose nodes<br/>                  currently map through aws-auth.<br/>- API\_AND\_CONFIG\_MAP  Both. The migration path: entries take effect while<br/>                  aws-auth keeps working, so a cluster can move over<br/>                  without a window where nodes cannot join.<br/><br/>AWS does not allow narrowing this (API\_AND\_CONFIG\_MAP -> CONFIG\_MAP, or<br/>API -> anything). Widening is in-place and safe. | `string` | `"CONFIG_MAP"` | no |
 | <a name="input_cluster_autoscaler_scale_down_utilization_threshold"></a> [cluster\_autoscaler\_scale\_down\_utilization\_threshold](#input\_cluster\_autoscaler\_scale\_down\_utilization\_threshold) | Node CPU/memory request utilization below which Cluster Autoscaler considers the node for scale-down | `number` | `0.5` | no |
@@ -1458,6 +1519,8 @@ No modules.
 | <a name="output_acm_certificate_domain"></a> [acm\_certificate\_domain](#output\_acm\_certificate\_domain) | Domain name of the ACM certificate (as specified in acm\_domain\_name) |
 | <a name="output_acm_certificate_status"></a> [acm\_certificate\_status](#output\_acm\_certificate\_status) | Status of the created ACM certificate (if created) |
 | <a name="output_acm_created"></a> [acm\_created](#output\_acm\_created) | Whether a new ACM certificate was created |
+| <a name="output_agentcore_web_search_gateway_arn"></a> [agentcore\_web\_search\_gateway\_arn](#output\_agentcore\_web\_search\_gateway\_arn) | ARN of the AgentCore web search gateway. Null when agentcore\_web\_search\_enabled is false. |
+| <a name="output_agentcore_web_search_gateway_url"></a> [agentcore\_web\_search\_gateway\_url](#output\_agentcore\_web\_search\_gateway\_url) | MCP URL of the AgentCore web search gateway, for a LiteLLM `search_tools` entry's api\_base. Null when agentcore\_web\_search\_enabled is false. |
 | <a name="output_api_endpoint_access_type"></a> [api\_endpoint\_access\_type](#output\_api\_endpoint\_access\_type) | Type of access to the K8s API endpoint |
 | <a name="output_cluster_access_mode"></a> [cluster\_access\_mode](#output\_cluster\_access\_mode) | Current cluster API access configuration |
 | <a name="output_cluster_admin_count"></a> [cluster\_admin\_count](#output\_cluster\_admin\_count) | Number of additional cluster admins configured |
@@ -1507,7 +1570,7 @@ No modules.
 | <a name="output_node_group_role_arn"></a> [node\_group\_role\_arn](#output\_node\_group\_role\_arn) | ARN of the EKS node group IAM role |
 | <a name="output_node_subnet_ids"></a> [node\_subnet\_ids](#output\_node\_subnet\_ids) | IDs of node subnets (where EKS worker nodes run) |
 | <a name="output_oidc_provider_arn"></a> [oidc\_provider\_arn](#output\_oidc\_provider\_arn) | ARN of the OIDC provider for IRSA |
-| <a name="output_pod_identity"></a> [pod\_identity](#output\_pod\_identity) | Pod Identity configuration per service — role ARNs and associations (one entry per pod\_identity\_roles key). policy\_arn is null for entries that bind an externally-managed role via role\_arn. |
+| <a name="output_pod_identity"></a> [pod\_identity](#output\_pod\_identity) | Pod Identity configuration per service — role ARNs and associations (one entry per pod\_identity\_roles key, plus `intent` when bedrock\_enabled). policy\_arn is null for entries that bind an externally-managed role via role\_arn. |
 | <a name="output_pod_secondary_cidr_association_id"></a> [pod\_secondary\_cidr\_association\_id](#output\_pod\_secondary\_cidr\_association\_id) | ID of the VPC IPv4 CIDR association for the pod secondary CIDR. Non-null only when this module owns the pod subnets (create\_vpc = true, pod isolation on, no BYO pod subnets); null when isolation is off or the association is owned externally (shared/BYO VPC). |
 | <a name="output_pod_subnet_ids"></a> [pod\_subnet\_ids](#output\_pod\_subnet\_ids) | IDs of the subnets pods draw IPs from via VPC CNI custom networking (empty when pod isolation is disabled) |
 | <a name="output_registry_base_url"></a> [registry\_base\_url](#output\_registry\_base\_url) | Base registry URL for the AWS account |
