@@ -136,25 +136,71 @@ resource "aws_s3_bucket_cors_configuration" "storage" {
   }
 }
 
+# S3 allows one lifecycle configuration per bucket, so the litellm-gateway/
+# expiry rules live here too.
 resource "aws_s3_bucket_lifecycle_configuration" "storage" {
-  count  = var.storage_general_enabled && var.storage_general_lifecycle_enabled ? 1 : 0
+  count  = var.storage_general_enabled && (var.storage_general_lifecycle_enabled || var.litellm_code_execution_expiration_days != null) ? 1 : 0
   bucket = aws_s3_bucket.storage[0].id
 
-  rule {
-    id     = "intelligent-tiering"
-    status = "Enabled"
+  dynamic "rule" {
+    for_each = var.storage_general_lifecycle_enabled ? [1] : []
+    content {
+      id     = "intelligent-tiering"
+      status = "Enabled"
 
-    transition {
-      days          = var.storage_general_lifecycle.transition_to_ia_days
-      storage_class = "INTELLIGENT_TIERING"
+      transition {
+        days          = var.storage_general_lifecycle.transition_to_ia_days
+        storage_class = "INTELLIGENT_TIERING"
+      }
+
+      noncurrent_version_expiration {
+        noncurrent_days = var.storage_general_lifecycle.noncurrent_version_expiration_days
+      }
+
+      abort_incomplete_multipart_upload {
+        days_after_initiation = 7
+      }
     }
+  }
 
-    noncurrent_version_expiration {
-      noncurrent_days = var.storage_general_lifecycle.noncurrent_version_expiration_days
+  dynamic "rule" {
+    for_each = var.litellm_code_execution_expiration_days != null ? [var.litellm_code_execution_expiration_days] : []
+    content {
+      id     = "litellm-gateway-expiration"
+      status = "Enabled"
+
+      filter {
+        prefix = "${local.litellm_code_execution_prefix}/"
+      }
+
+      expiration {
+        days = rule.value
+      }
+
+      noncurrent_version_expiration {
+        noncurrent_days = 1
+      }
+
+      abort_incomplete_multipart_upload {
+        days_after_initiation = 7
+      }
     }
+  }
 
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 7
+  # S3 rejects expired_object_delete_marker in a rule that also sets days.
+  dynamic "rule" {
+    for_each = var.litellm_code_execution_expiration_days != null ? [1] : []
+    content {
+      id     = "litellm-gateway-delete-markers"
+      status = "Enabled"
+
+      filter {
+        prefix = "${local.litellm_code_execution_prefix}/"
+      }
+
+      expiration {
+        expired_object_delete_marker = true
+      }
     }
   }
 }

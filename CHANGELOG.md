@@ -6,6 +6,32 @@ form `aws/platform/vX.Y.Z`.
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-08
+
+### Added
+
+- **`litellm_code_execution_enabled` grants the LiteLLM gateway's native code
+  execution.** Off by default. When on, the module adds statements to the
+  `litellm` entry of `pod_identity_roles` or `irsa_roles` (both, if both have
+  one): the AgentCore code interpreter
+  (`bedrock-agentcore:Start/Invoke/Stop/GetCodeInterpreterSession` on
+  `aws.codeinterpreter.v1` in `var.region`), object access to
+  `litellm-gateway/` in the general storage bucket, `s3:ListBucket` limited to
+  that prefix, and `kms:GenerateDataKey`/`Decrypt` when the bucket uses KMS.
+  - Its IAM policy changes in place on the next apply; the role and
+    association stay. A `pod_identity_roles` entry with `role_arn` is left
+    unchanged.
+  - A plan fails if the `litellm` entry is missing, the general storage bucket
+    is disabled, or the entry reuses a built-in Sid.
+  - The `litellm_code_execution_s3_bucket_name` output is the gateway's
+    `AWS_S3_BUCKET_NAME` (`<bucket>/litellm-gateway`).
+- **`litellm_code_execution_expiration_days`** (default `null`, no expiry)
+  adds two rules for `litellm-gateway/` to the general storage bucket's
+  lifecycle configuration: current versions expire after that many days,
+  noncurrent versions one day later, expired delete markers are removed, and
+  failed multipart uploads are aborted after 7 days. When `storage_general_lifecycle_enabled` is `false`, the lifecycle
+  configuration holds only these rules.
+
 ## 0.8.0 — 2026-12-07
 
 ### Added

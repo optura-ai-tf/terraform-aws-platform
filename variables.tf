@@ -1922,6 +1922,63 @@ variable "agentcore_web_search_irsa_roles" {
   }
 }
 
+# ===== LiteLLM native code execution =====
+
+variable "litellm_code_execution_enabled" {
+  description = <<-EOT
+    Add the permissions for the LiteLLM gateway's native code execution to
+    the `litellm` entry of pod_identity_roles or irsa_roles (both, if both
+    have one):
+    - bedrock-agentcore:Start/Invoke/Stop/GetCodeInterpreterSession on the
+      AWS-managed aws.codeinterpreter.v1 in var.region,
+    - s3:GetObject/PutObject/DeleteObject on litellm-gateway/ in the general
+      storage bucket, and s3:ListBucket limited to that prefix,
+    - kms:GenerateDataKey/Decrypt on the bucket's key when
+      storage_general_encryption_type is aws:kms.
+
+    A `litellm` entry must exist and the general storage bucket must be
+    enabled. A pod_identity_roles entry that sets role_arn is left unchanged: grant these
+    permissions on your own role. Set the gateway's AWS_S3_BUCKET_NAME to the
+    `litellm_code_execution_s3_bucket_name` output.
+  EOT
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.litellm_code_execution_enabled || var.storage_general_enabled
+    error_message = "litellm_code_execution_enabled keeps the gateway's files in the general storage bucket: set storage_general_enabled = true."
+  }
+
+  validation {
+    condition     = !var.litellm_code_execution_enabled || contains(keys(var.pod_identity_roles), "litellm") || contains(keys(var.irsa_roles), "litellm")
+    error_message = "litellm_code_execution_enabled adds its statements to the `litellm` entry of pod_identity_roles or irsa_roles: add one for the gateway's ServiceAccount."
+  }
+
+  # IAM rejects a policy with duplicate Sids, but only at apply.
+  validation {
+    condition = !var.litellm_code_execution_enabled || alltrue([
+      for s in concat(try(var.pod_identity_roles["litellm"].policy_statements, []), try(var.irsa_roles["litellm"].policy_statements, [])) : !contains(["PlatformLiteLLMCodeInterpreter", "PlatformLiteLLMCodeExecutionFiles", "PlatformLiteLLMCodeExecutionList", "PlatformLiteLLMCodeExecutionKMS"], s.sid)
+    ])
+    error_message = "The `litellm` entry's policy_statements must not reuse the built-in Sids (PlatformLiteLLMCodeInterpreter, PlatformLiteLLMCodeExecutionFiles, PlatformLiteLLMCodeExecutionList, PlatformLiteLLMCodeExecutionKMS) when litellm_code_execution_enabled."
+  }
+}
+
+variable "litellm_code_execution_expiration_days" {
+  description = "Days after which the gateway's files under litellm-gateway/ in the general storage bucket expire. Noncurrent versions go one day later, and expired delete markers are removed. Null keeps the files."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.litellm_code_execution_expiration_days == null || var.litellm_code_execution_enabled
+    error_message = "litellm_code_execution_expiration_days has no effect unless litellm_code_execution_enabled is true."
+  }
+
+  validation {
+    condition     = try(var.litellm_code_execution_expiration_days >= 1 && floor(var.litellm_code_execution_expiration_days) == var.litellm_code_execution_expiration_days, true)
+    error_message = "litellm_code_execution_expiration_days must be a whole number of days, 1 or more."
+  }
+}
+
 # ===== Karpenter =====
 
 variable "karpenter_enabled" {

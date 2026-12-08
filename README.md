@@ -655,6 +655,38 @@ agentcore_web_search_pod_identity_roles = ["litellm"]
 - Put the `agentcore_web_search_gateway_url` output in the proxy's
   `search_tools` entry as `api_base`.
 
+### Feature: LiteLLM native code execution (`litellm_code_execution_enabled`)
+
+Default: **off** — no permissions change.
+
+Set `litellm_code_execution_enabled = true` to add the permissions for the LiteLLM
+gateway's native code execution to the `litellm` entry of `pod_identity_roles` or `irsa_roles`
+(both, if both have one):
+
+| Statement | Actions | Resource |
+|---|---|---|
+| `PlatformLiteLLMCodeInterpreter` | `bedrock-agentcore:StartCodeInterpreterSession`, `InvokeCodeInterpreter`, `StopCodeInterpreterSession`, `GetCodeInterpreterSession` | `aws.codeinterpreter.v1` in `var.region` |
+| `PlatformLiteLLMCodeExecutionFiles` | `s3:GetObject`, `PutObject`, `DeleteObject` | `litellm-gateway/*` in the general storage bucket |
+| `PlatformLiteLLMCodeExecutionList` | `s3:ListBucket`, with `s3:prefix` limited to `litellm-gateway/*` | The general storage bucket |
+| `PlatformLiteLLMCodeExecutionKMS` | `kms:GenerateDataKey`, `kms:Decrypt` | The bucket's key, only when `storage_general_encryption_type = "aws:kms"` |
+
+```hcl
+litellm_code_execution_enabled         = true
+litellm_code_execution_expiration_days = 30 # optional
+```
+
+- The `litellm` entry must exist and `storage_general_enabled` must be `true`; a plan
+  fails otherwise. The entry's statements must not reuse a built-in Sid.
+- A `pod_identity_roles` entry that sets `role_arn` is left unchanged: grant these permissions on your own role.
+- Set the gateway's `AWS_S3_BUCKET_NAME` to the `litellm_code_execution_s3_bucket_name`
+  output (`<bucket>/litellm-gateway`).
+- A `HeadObject` request has no `s3:prefix`, so the `ListBucket` grant does not apply to
+  it: a missing file answers 403, not 404.
+- `litellm_code_execution_expiration_days` adds two rules for `litellm-gateway/` to the
+  bucket's lifecycle configuration: current versions expire after that many days,
+  noncurrent versions one day later, expired delete markers are removed, and failed
+  multipart uploads are aborted after 7 days.
+
 ### Feature: Transit Gateway (`transit_gateway_id`)
 
 Default: **off** (`transit_gateway_id = null`) — no Transit Gateway resources are created and existing deployments are unaffected.
@@ -1445,6 +1477,8 @@ No modules.
 | <a name="input_lb_subnet_cidrs"></a> [lb\_subnet\_cidrs](#input\_lb\_subnet\_cidrs) | CIDR blocks for internal load balancer subnets (one per AZ). Internal ALBs/NLBs live in their own small subnets so nodes never compete with load balancers for address space. /28 each holds plenty of internal LB ENIs. Ignored when lb\_subnet\_enabled = false. | `list(string)` | <pre>[<br/>  "10.0.0.96/28",<br/>  "10.0.0.112/28",<br/>  "10.0.0.128/28"<br/>]</pre> | no |
 | <a name="input_lb_subnet_enabled"></a> [lb\_subnet\_enabled](#input\_lb\_subnet\_enabled) | Create a dedicated internal load-balancer subnet tier. When false, internal LBs are placed in the node subnets instead — in create mode no lb subnets are created and the node subnets receive the kubernetes.io/role/internal-elb tag; in consumer mode lb\_subnet\_ids resolves to the node subnets and its precondition is relaxed (the caller tags their own node subnets). | `bool` | `true` | no |
 | <a name="input_lb_subnet_ids"></a> [lb\_subnet\_ids](#input\_lb\_subnet\_ids) | Existing internal load balancer subnet IDs (one per AZ) to consume when create\_vpc = false. Ignored when create\_vpc = true. | `list(string)` | `[]` | no |
+| <a name="input_litellm_code_execution_enabled"></a> [litellm\_code\_execution\_enabled](#input\_litellm\_code\_execution\_enabled) | Add the permissions for the LiteLLM gateway's native code execution to<br/>the `litellm` entry of pod\_identity\_roles or irsa\_roles (both, if both<br/>have one):<br/>- bedrock-agentcore:Start/Invoke/Stop/GetCodeInterpreterSession on the<br/>  AWS-managed aws.codeinterpreter.v1 in var.region,<br/>- s3:GetObject/PutObject/DeleteObject on litellm-gateway/ in the general<br/>  storage bucket, and s3:ListBucket limited to that prefix,<br/>- kms:GenerateDataKey/Decrypt on the bucket's key when<br/>  storage\_general\_encryption\_type is aws:kms.<br/><br/>A `litellm` entry must exist and the general storage bucket must be<br/>enabled. A pod\_identity\_roles entry that sets role\_arn is left unchanged: grant these<br/>permissions on your own role. Set the gateway's AWS\_S3\_BUCKET\_NAME to the<br/>`litellm_code_execution_s3_bucket_name` output. | `bool` | `false` | no |
+| <a name="input_litellm_code_execution_expiration_days"></a> [litellm\_code\_execution\_expiration\_days](#input\_litellm\_code\_execution\_expiration\_days) | Days after which the gateway's files under litellm-gateway/ in the general storage bucket expire. Noncurrent versions go one day later, and expired delete markers are removed. Null keeps the files. | `number` | `null` | no |
 | <a name="input_node_groups"></a> [node\_groups](#input\_node\_groups) | Configuration for EKS managed node groups | <pre>map(object({<br/>    instance_types  = list(string)<br/>    min_size        = number<br/>    max_size        = number<br/>    desired_size    = number<br/>    disk_size       = number<br/>    ami_type        = optional(string)<br/>    release_version = optional(string)<br/>    labels          = map(string)<br/>    taints = list(object({<br/>      key    = string<br/>      value  = string<br/>      effect = string<br/>    }))<br/>  }))</pre> | <pre>{<br/>  "application": {<br/>    "desired_size": 2,<br/>    "disk_size": 100,<br/>    "instance_types": [<br/>      "t3a.medium"<br/>    ],<br/>    "labels": {<br/>      "workload-type": "application"<br/>    },<br/>    "max_size": 6,<br/>    "min_size": 2,<br/>    "taints": []<br/>  },<br/>  "support": {<br/>    "desired_size": 1,<br/>    "disk_size": 50,<br/>    "instance_types": [<br/>      "t3a.medium"<br/>    ],<br/>    "labels": {<br/>      "workload-type": "support"<br/>    },<br/>    "max_size": 4,<br/>    "min_size": 1,<br/>    "taints": []<br/>  },<br/>  "system": {<br/>    "desired_size": 2,<br/>    "disk_size": 50,<br/>    "instance_types": [<br/>      "t3a.medium"<br/>    ],<br/>    "labels": {<br/>      "workload-type": "system"<br/>    },<br/>    "max_size": 4,<br/>    "min_size": 2,<br/>    "taints": [<br/>      {<br/>        "effect": "NO_SCHEDULE",<br/>        "key": "CriticalAddonsOnly",<br/>        "value": "true"<br/>      }<br/>    ]<br/>  }<br/>}</pre> | no |
 | <a name="input_node_subnet_cidrs"></a> [node\_subnet\_cidrs](#input\_node\_subnet\_cidrs) | CIDR blocks for node subnets (one per AZ). EKS worker-node ENIs live here (roughly one primary IP per node), alongside the four interface VPC endpoint ENIs (ECR API, ECR DKR, EC2, STS — one each per AZ), the EKS control-plane cross-account ENIs (~2 per AZ), and secondary IPs for pods only when pod isolation is disabled. A /27 has 27 usable IPs (32 minus AWS's 5 reserved); after the ~6 endpoint + control-plane ENIs that leaves ~21 for actual worker nodes — comfortable for the default node groups with pod isolation on. Widen to /26 or larger if you run many nodes per AZ or disable pod isolation (pods then also draw from this tier). | `list(string)` | <pre>[<br/>  "10.0.0.0/27",<br/>  "10.0.0.32/27",<br/>  "10.0.0.64/27"<br/>]</pre> | no |
 | <a name="input_node_subnet_ids"></a> [node\_subnet\_ids](#input\_node\_subnet\_ids) | Existing node subnet IDs (one per AZ) to consume when create\_vpc = false. Ignored when create\_vpc = true. | `list(string)` | `[]` | no |
@@ -1560,6 +1594,7 @@ No modules.
 | <a name="output_karpenter_node_role_name"></a> [karpenter\_node\_role\_name](#output\_karpenter\_node\_role\_name) | Karpenter node role name. |
 | <a name="output_kubectl_config_command"></a> [kubectl\_config\_command](#output\_kubectl\_config\_command) | Command to configure kubectl |
 | <a name="output_lb_subnet_ids"></a> [lb\_subnet\_ids](#output\_lb\_subnet\_ids) | IDs of internal load balancer subnets |
+| <a name="output_litellm_code_execution_s3_bucket_name"></a> [litellm\_code\_execution\_s3\_bucket\_name](#output\_litellm\_code\_execution\_s3\_bucket\_name) | Value for the LiteLLM gateway's AWS\_S3\_BUCKET\_NAME: `<general storage bucket>/litellm-gateway`. Null when litellm\_code\_execution\_enabled is false. |
 | <a name="output_logging_storage_id"></a> [logging\_storage\_id](#output\_logging\_storage\_id) | ID/ARN of the logging storage |
 | <a name="output_logging_storage_name"></a> [logging\_storage\_name](#output\_logging\_storage\_name) | Name of the logging storage |
 | <a name="output_logging_storage_region"></a> [logging\_storage\_region](#output\_logging\_storage\_region) | Region of the logging storage |

@@ -2,7 +2,8 @@
 # EKS Pod Identity — IAM Roles, Policies, and Associations
 #
 # Each entry in local.pod_identity_roles (var.pod_identity_roles plus the
-# built-in `intent` entry when bedrock_enabled) creates an EKS Pod Identity Association
+# built-in `intent` entry when bedrock_enabled, and the code execution
+# statements on `litellm` when litellm_code_execution_enabled) creates an EKS Pod Identity Association
 # (namespace + ServiceAccount → IAM role). Entries with policy_statements are
 # fully managed here: this module also creates the IAM role (trusted by
 # pods.eks.amazonaws.com) and its IAM policy. Entries with role_arn bind to a
@@ -72,7 +73,61 @@ locals {
     } : {}
   )
 
-  pod_identity_roles = merge(var.pod_identity_roles, local.bedrock_intent_role)
+  # The LiteLLM gateway's native code execution keeps its files under this
+  # prefix of the general storage bucket (gitops AWS_S3_BUCKET_NAME).
+  litellm_code_execution_prefix = "litellm-gateway"
+  storage_general_bucket_arn    = one(aws_s3_bucket.storage[*].arn)
+
+  # Added to the `litellm` entry of pod_identity_roles and irsa_roles when
+  # litellm_code_execution_enabled. Empty without the storage bucket, which a
+  # validation then rejects.
+  litellm_code_execution_policy_statements = !var.storage_general_enabled ? [] : concat(
+    [
+      {
+        sid        = "PlatformLiteLLMCodeInterpreter"
+        effect     = "Allow"
+        actions    = ["bedrock-agentcore:StartCodeInterpreterSession", "bedrock-agentcore:InvokeCodeInterpreter", "bedrock-agentcore:StopCodeInterpreterSession", "bedrock-agentcore:GetCodeInterpreterSession"]
+        resources  = ["arn:aws:bedrock-agentcore:${var.region}:aws:code-interpreter/aws.codeinterpreter.v1"]
+        conditions = []
+      },
+      {
+        sid        = "PlatformLiteLLMCodeExecutionFiles"
+        effect     = "Allow"
+        actions    = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        resources  = ["${local.storage_general_bucket_arn}/${local.litellm_code_execution_prefix}/*"]
+        conditions = []
+      },
+      {
+        sid       = "PlatformLiteLLMCodeExecutionList"
+        effect    = "Allow"
+        actions   = ["s3:ListBucket"]
+        resources = [local.storage_general_bucket_arn]
+        # A HeadObject has no s3:prefix, so this grant does not apply to it:
+        # a missing file answers 403, not 404. `conditions = []` lifts the limit.
+        conditions = [{ test = "StringLike", variable = "s3:prefix", values = ["${local.litellm_code_execution_prefix}/*"] }]
+      },
+    ],
+    var.storage_general_encryption_type == "aws:kms" ? [
+      {
+        sid        = "PlatformLiteLLMCodeExecutionKMS"
+        effect     = "Allow"
+        actions    = ["kms:GenerateDataKey", "kms:Decrypt"]
+        resources  = [one(aws_kms_key.s3_storage[*].arn)]
+        conditions = []
+      },
+    ] : [],
+  )
+
+  # A `litellm` entry that binds its own role (role_arn) is left alone.
+  litellm_code_execution_role = (
+    var.litellm_code_execution_enabled && try(var.pod_identity_roles["litellm"].role_arn == null, false) ? {
+      litellm = merge(var.pod_identity_roles["litellm"], {
+        policy_statements = concat(var.pod_identity_roles["litellm"].policy_statements, local.litellm_code_execution_policy_statements)
+      })
+    } : {}
+  )
+
+  pod_identity_roles = merge(var.pod_identity_roles, local.bedrock_intent_role, local.litellm_code_execution_role)
 
   # Entries this module fully manages (creates IAM role + policy). Entries that
   # set role_arn instead bind to an externally-managed role — association only.

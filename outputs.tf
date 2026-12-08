@@ -412,6 +412,13 @@ output "agentcore_web_search_gateway_arn" {
   value       = try(aws_bedrockagentcore_gateway.web_search[0].gateway_arn, null)
 }
 
+# ===== LiteLLM native code execution =====
+
+output "litellm_code_execution_s3_bucket_name" {
+  description = "Value for the LiteLLM gateway's AWS_S3_BUCKET_NAME: `<general storage bucket>/litellm-gateway`. Null when litellm_code_execution_enabled is false."
+  value       = var.litellm_code_execution_enabled ? "${aws_s3_bucket.storage[0].bucket}/${local.litellm_code_execution_prefix}" : null
+}
+
 # ===== WAF =====
 
 output "waf_web_acl_arns" {
