@@ -325,6 +325,33 @@ variable "cni_network_policy_enabled" {
   default     = false
 }
 
+variable "cni_warm_ip_target" {
+  description = "VPC CNI WARM_IP_TARGET: free IPs each node keeps on hand. Null keeps the CNI default (a whole spare ENI per node). Set it when pods draw from node subnets and those subnets run short of IPs. With prefix delegation on, these override WARM_PREFIX_TARGET but IPs are still allocated in /28 prefixes (16 IPs)."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.cni_warm_ip_target == null || try(var.cni_warm_ip_target >= 1 && floor(var.cni_warm_ip_target) == var.cni_warm_ip_target, false)
+    error_message = "cni_warm_ip_target must be a whole number >= 1 (the CNI treats 0 as unset)."
+  }
+}
+
+variable "cni_minimum_ip_target" {
+  description = "VPC CNI MINIMUM_IP_TARGET: IPs each node holds from launch, used or not. Null keeps the CNI default. Set it with cni_warm_ip_target. With prefix delegation on, these override WARM_PREFIX_TARGET but IPs are still allocated in /28 prefixes (16 IPs)."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.cni_minimum_ip_target == null || try(var.cni_minimum_ip_target >= 0 && floor(var.cni_minimum_ip_target) == var.cni_minimum_ip_target, false)
+    error_message = "cni_minimum_ip_target must be a whole number >= 0."
+  }
+
+  validation {
+    condition     = var.cni_minimum_ip_target == null || var.cni_warm_ip_target != null
+    error_message = "Set cni_warm_ip_target when setting cni_minimum_ip_target."
+  }
+}
+
 variable "single_nat_gateway" {
   description = "Use single NAT Gateway (cost savings for dev)"
   type        = bool
@@ -1927,8 +1954,9 @@ variable "agentcore_web_search_irsa_roles" {
 variable "litellm_code_execution_enabled" {
   description = <<-EOT
     Add the permissions for the LiteLLM gateway's native code execution to
-    the `litellm` entry of pod_identity_roles or irsa_roles (both, if both
-    have one):
+    the roles in litellm_code_execution_pod_identity_roles and
+    litellm_code_execution_irsa_roles (by default, a `litellm` entry of
+    pod_identity_roles or irsa_roles):
     - bedrock-agentcore:Start/Invoke/Stop/GetCodeInterpreterSession on the
       AWS-managed aws.codeinterpreter.v1 in var.region,
     - s3:GetObject/PutObject/DeleteObject on litellm-gateway/ in the general
@@ -1936,9 +1964,9 @@ variable "litellm_code_execution_enabled" {
     - kms:GenerateDataKey/Decrypt on the bucket's key when
       storage_general_encryption_type is aws:kms.
 
-    A `litellm` entry must exist and the general storage bucket must be
-    enabled. A pod_identity_roles entry that sets role_arn is left unchanged: grant these
-    permissions on your own role. Set the gateway's AWS_S3_BUCKET_NAME to the
+    At least one role must get them and the general storage bucket must be
+    enabled. A `litellm` pod_identity_roles entry that sets role_arn is left
+    unchanged: grant these on your own role. Set the gateway's AWS_S3_BUCKET_NAME to the
     `litellm_code_execution_s3_bucket_name` output.
   EOT
   type        = bool
@@ -1950,16 +1978,68 @@ variable "litellm_code_execution_enabled" {
   }
 
   validation {
-    condition     = !var.litellm_code_execution_enabled || contains(keys(var.pod_identity_roles), "litellm") || contains(keys(var.irsa_roles), "litellm")
-    error_message = "litellm_code_execution_enabled adds its statements to the `litellm` entry of pod_identity_roles or irsa_roles: add one for the gateway's ServiceAccount."
+    condition = !var.litellm_code_execution_enabled || (
+      var.litellm_code_execution_pod_identity_roles == null ? contains(keys(var.pod_identity_roles), "litellm") : length(var.litellm_code_execution_pod_identity_roles) > 0
+      ) || (
+      var.litellm_code_execution_irsa_roles == null ? contains(keys(var.irsa_roles), "litellm") : length(var.litellm_code_execution_irsa_roles) > 0
+    )
+    error_message = "litellm_code_execution_enabled needs a role for the gateway: a `litellm` entry of pod_identity_roles or irsa_roles, or name one in litellm_code_execution_pod_identity_roles or litellm_code_execution_irsa_roles."
   }
 
   # IAM rejects a policy with duplicate Sids, but only at apply.
   validation {
     condition = !var.litellm_code_execution_enabled || alltrue([
-      for s in concat(try(var.pod_identity_roles["litellm"].policy_statements, []), try(var.irsa_roles["litellm"].policy_statements, [])) : !contains(["PlatformLiteLLMCodeInterpreter", "PlatformLiteLLMCodeExecutionFiles", "PlatformLiteLLMCodeExecutionList", "PlatformLiteLLMCodeExecutionKMS"], s.sid)
+      for s in concat(
+        var.litellm_code_execution_pod_identity_roles == null ? try(var.pod_identity_roles["litellm"].policy_statements, []) : [],
+        var.litellm_code_execution_irsa_roles == null ? try(var.irsa_roles["litellm"].policy_statements, []) : [],
+      ) : !contains(local.litellm_code_execution_sids, s.sid)
     ])
-    error_message = "The `litellm` entry's policy_statements must not reuse the built-in Sids (PlatformLiteLLMCodeInterpreter, PlatformLiteLLMCodeExecutionFiles, PlatformLiteLLMCodeExecutionList, PlatformLiteLLMCodeExecutionKMS) when litellm_code_execution_enabled."
+    error_message = "A role that gets the code execution permissions must not use the Sids PlatformLiteLLMCodeInterpreter, PlatformLiteLLMCodeExecutionFiles, PlatformLiteLLMCodeExecutionList or PlatformLiteLLMCodeExecutionKMS in its own policy_statements."
+  }
+
+  validation {
+    condition     = var.litellm_code_execution_enabled || (var.litellm_code_execution_pod_identity_roles == null && var.litellm_code_execution_irsa_roles == null)
+    error_message = "litellm_code_execution_pod_identity_roles and litellm_code_execution_irsa_roles have no effect unless litellm_code_execution_enabled is true."
+  }
+}
+
+variable "litellm_code_execution_pod_identity_roles" {
+  description = "Pod Identity roles that get litellm_code_execution_enabled's permissions, such as [\"intent\"] where the gateway reuses Intent's role. Each must be a role this module creates (a pod_identity_roles key with policy_statements, or `intent` when bedrock_enabled). Null: a `litellm` entry, if there is one."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = var.litellm_code_execution_pod_identity_roles == null || alltrue([for k in coalesce(var.litellm_code_execution_pod_identity_roles, []) : contains(keys(local.pod_identity_managed), k)])
+    error_message = "Each litellm_code_execution_pod_identity_roles entry must be a Pod Identity role this module creates: a pod_identity_roles key that sets policy_statements (not role_arn), or `intent` when bedrock_enabled is true."
+  }
+
+  validation {
+    condition = var.litellm_code_execution_pod_identity_roles == null || alltrue([
+      for k in coalesce(var.litellm_code_execution_pod_identity_roles, []) : alltrue([
+        for s in try(local.pod_identity_roles[k].policy_statements, []) : !contains(local.litellm_code_execution_sids, s.sid)
+      ])
+    ])
+    error_message = "A role that gets the code execution permissions must not use the Sids PlatformLiteLLMCodeInterpreter, PlatformLiteLLMCodeExecutionFiles, PlatformLiteLLMCodeExecutionList or PlatformLiteLLMCodeExecutionKMS in its own policy_statements."
+  }
+}
+
+variable "litellm_code_execution_irsa_roles" {
+  description = "Keys of irsa_roles that get litellm_code_execution_enabled's permissions, such as [\"intent\"] where the gateway reuses Intent's role. Null: a `litellm` entry, if there is one."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = var.litellm_code_execution_irsa_roles == null || alltrue([for k in coalesce(var.litellm_code_execution_irsa_roles, []) : contains(keys(var.irsa_roles), k)])
+    error_message = "Each litellm_code_execution_irsa_roles entry must be an irsa_roles key."
+  }
+
+  validation {
+    condition = var.litellm_code_execution_irsa_roles == null || alltrue([
+      for k in coalesce(var.litellm_code_execution_irsa_roles, []) : alltrue([
+        for s in try(var.irsa_roles[k].policy_statements, []) : !contains(local.litellm_code_execution_sids, s.sid)
+      ])
+    ])
+    error_message = "A role that gets the code execution permissions must not use the Sids PlatformLiteLLMCodeInterpreter, PlatformLiteLLMCodeExecutionFiles, PlatformLiteLLMCodeExecutionList or PlatformLiteLLMCodeExecutionKMS in its own policy_statements."
   }
 }
 

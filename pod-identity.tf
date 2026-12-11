@@ -2,8 +2,7 @@
 # EKS Pod Identity — IAM Roles, Policies, and Associations
 #
 # Each entry in local.pod_identity_roles (var.pod_identity_roles plus the
-# built-in `intent` entry when bedrock_enabled, and the code execution
-# statements on `litellm` when litellm_code_execution_enabled) creates an EKS Pod Identity Association
+# built-in `intent` entry when bedrock_enabled) creates an EKS Pod Identity Association
 # (namespace + ServiceAccount → IAM role). Entries with policy_statements are
 # fully managed here: this module also creates the IAM role (trusted by
 # pods.eks.amazonaws.com) and its IAM policy. Entries with role_arn bind to a
@@ -78,9 +77,8 @@ locals {
   litellm_code_execution_prefix = "litellm-gateway"
   storage_general_bucket_arn    = one(aws_s3_bucket.storage[*].arn)
 
-  # Added to the `litellm` entry of pod_identity_roles and irsa_roles when
-  # litellm_code_execution_enabled. Empty without the storage bucket, which a
-  # validation then rejects.
+  litellm_code_execution_sids = ["PlatformLiteLLMCodeInterpreter", "PlatformLiteLLMCodeExecutionFiles", "PlatformLiteLLMCodeExecutionList", "PlatformLiteLLMCodeExecutionKMS"]
+
   litellm_code_execution_policy_statements = !var.storage_general_enabled ? [] : concat(
     [
       {
@@ -118,20 +116,22 @@ locals {
     ] : [],
   )
 
-  # A `litellm` entry that binds its own role (role_arn) is left alone.
-  litellm_code_execution_role = (
-    var.litellm_code_execution_enabled && try(var.pod_identity_roles["litellm"].role_arn == null, false) ? {
-      litellm = merge(var.pod_identity_roles["litellm"], {
-        policy_statements = concat(var.pod_identity_roles["litellm"].policy_statements, local.litellm_code_execution_policy_statements)
-      })
-    } : {}
-  )
-
-  pod_identity_roles = merge(var.pod_identity_roles, local.bedrock_intent_role, local.litellm_code_execution_role)
+  pod_identity_roles = merge(var.pod_identity_roles, local.bedrock_intent_role)
 
   # Entries this module fully manages (creates IAM role + policy). Entries that
   # set role_arn instead bind to an externally-managed role — association only.
   pod_identity_managed = { for k, v in local.pod_identity_roles : k => v if v.role_arn == null }
+
+  litellm_code_execution_pod_identity_targets = (
+    !var.litellm_code_execution_enabled ? [] :
+    var.litellm_code_execution_pod_identity_roles != null ? var.litellm_code_execution_pod_identity_roles :
+    [for k in ["litellm"] : k if contains(keys(local.pod_identity_managed), k)]
+  )
+  litellm_code_execution_irsa_targets = (
+    !var.litellm_code_execution_enabled ? [] :
+    var.litellm_code_execution_irsa_roles != null ? var.litellm_code_execution_irsa_roles :
+    [for k in ["litellm"] : k if contains(keys(var.irsa_roles), k)]
+  )
 }
 
 # --- IAM Role per service ---
@@ -190,6 +190,7 @@ resource "aws_iam_policy" "pod_identity" {
     Statement = [
       for stmt in concat(
         each.value.policy_statements,
+        contains(local.litellm_code_execution_pod_identity_targets, each.key) ? local.litellm_code_execution_policy_statements : [],
         contains(var.agentcore_web_search_pod_identity_roles, each.key) ? local.agentcore_web_search_statements : [],
         ) : merge(
         {

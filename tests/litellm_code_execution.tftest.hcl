@@ -1,6 +1,3 @@
-# Plans the opt-in LiteLLM native code execution grants
-# (litellm_code_execution_enabled) and the optional litellm-gateway/ expiry
-# on a pod_identity_roles or irsa_roles `litellm` entry, against mocked providers.
 # Run: terraform test
 
 mock_provider "aws" {
@@ -333,6 +330,104 @@ run "rejects_builtin_sid_in_irsa_litellm" {
         policy_statements = [{ sid = "PlatformLiteLLMCodeInterpreter", actions = ["s3:GetObject"], resources = ["arn:aws:s3:::b/*"] }]
       }
     }
+  }
+
+  expect_failures = [var.litellm_code_execution_enabled]
+}
+
+run "grants_to_bedrock_intent_pod_identity_role" {
+  command = plan
+
+  variables {
+    litellm_code_execution_enabled            = true
+    bedrock_enabled                           = true
+    litellm_code_execution_pod_identity_roles = ["intent"]
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_iam_policy.pod_identity["intent"].policy).Statement : s.Sid if startswith(s.Sid, "PlatformLiteLLM")] == ["PlatformLiteLLMCodeInterpreter", "PlatformLiteLLMCodeExecutionFiles", "PlatformLiteLLMCodeExecutionList"]
+    error_message = "a gateway that reuses Intent's role gets the code execution statements on the intent role"
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_iam_policy.pod_identity["litellm"].policy).Statement : s.Sid] == ["BedrockInvoke"]
+    error_message = "an explicit list replaces the litellm default"
+  }
+}
+
+run "grants_to_irsa_intent_role" {
+  command = plan
+
+  variables {
+    litellm_code_execution_enabled    = true
+    pod_identity_roles                = {}
+    litellm_code_execution_irsa_roles = ["intent"]
+    irsa_roles = {
+      intent = {
+        namespace_pattern = "core"
+        service_account   = "intent"
+        policy_statements = [
+          { sid = "BedrockInvoke", actions = ["bedrock:InvokeModel"], resources = ["*"] },
+        ]
+      }
+    }
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.irsa["intent"].policy).Statement : s.Sid] == [
+      "BedrockInvoke", "PlatformLiteLLMCodeInterpreter", "PlatformLiteLLMCodeExecutionFiles", "PlatformLiteLLMCodeExecutionList",
+    ]
+    error_message = "an IRSA intent role gets the code execution statements when named"
+  }
+}
+
+run "rejects_unknown_pod_identity_role" {
+  command = plan
+
+  variables {
+    litellm_code_execution_enabled            = true
+    litellm_code_execution_pod_identity_roles = ["missing"]
+  }
+
+  expect_failures = [var.litellm_code_execution_pod_identity_roles]
+}
+
+run "rejects_unknown_irsa_role" {
+  command = plan
+
+  variables {
+    litellm_code_execution_enabled    = true
+    litellm_code_execution_irsa_roles = ["missing"]
+  }
+
+  expect_failures = [var.litellm_code_execution_irsa_roles]
+}
+
+run "rejects_builtin_sid_in_named_irsa_role" {
+  command = plan
+
+  variables {
+    litellm_code_execution_enabled    = true
+    litellm_code_execution_irsa_roles = ["intent"]
+    irsa_roles = {
+      intent = {
+        namespace_pattern = "core"
+        service_account   = "intent"
+        policy_statements = [
+          { sid = "PlatformLiteLLMCodeInterpreter", actions = ["bedrock:InvokeModel"], resources = ["*"] },
+        ]
+      }
+    }
+  }
+
+  expect_failures = [var.litellm_code_execution_irsa_roles]
+}
+
+run "rejects_role_list_when_off" {
+  command = plan
+
+  variables {
+    litellm_code_execution_irsa_roles = []
   }
 
   expect_failures = [var.litellm_code_execution_enabled]

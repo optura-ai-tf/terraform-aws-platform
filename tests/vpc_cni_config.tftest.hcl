@@ -115,3 +115,55 @@ run "network_policy_off_preserves_existing_cni_settings" {
     error_message = "turning the new toggle off must leave the pre-existing env fragments untouched"
   }
 }
+
+run "ip_targets_set_env" {
+  command = plan
+  variables {
+    pod_isolation_enabled         = false
+    cni_prefix_delegation_enabled = false
+    cni_network_policy_enabled    = false
+    cni_warm_ip_target            = 5
+    cni_minimum_ip_target         = 10
+  }
+
+  assert {
+    condition = (
+      local.vpc_cni_config.env.WARM_IP_TARGET == "5" &&
+      local.vpc_cni_config.env.MINIMUM_IP_TARGET == "10"
+    )
+    error_message = "cni_warm_ip_target and cni_minimum_ip_target must set WARM_IP_TARGET and MINIMUM_IP_TARGET"
+  }
+}
+
+run "ip_target_rejects_fraction" {
+  command = plan
+  variables {
+    cni_warm_ip_target = 2.5
+  }
+  expect_failures = [var.cni_warm_ip_target]
+}
+
+run "ip_target_rejects_negative" {
+  command = plan
+  variables {
+    cni_warm_ip_target    = 5
+    cni_minimum_ip_target = -1
+  }
+  expect_failures = [var.cni_minimum_ip_target]
+}
+
+run "minimum_ip_target_requires_warm_ip_target" {
+  command = plan
+  variables {
+    cni_minimum_ip_target = 10
+  }
+  expect_failures = [var.cni_minimum_ip_target]
+}
+
+run "warm_ip_target_rejects_zero" {
+  command = plan
+  variables {
+    cni_warm_ip_target = 0
+  }
+  expect_failures = [var.cni_warm_ip_target]
+}

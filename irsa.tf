@@ -85,7 +85,7 @@ resource "aws_iam_policy" "irsa" {
       for stmt in concat(
         each.value.policy_statements,
         contains(var.agentcore_web_search_irsa_roles, each.key) ? local.agentcore_web_search_statements : [],
-        var.litellm_code_execution_enabled && each.key == "litellm" ? local.litellm_code_execution_policy_statements : [],
+        contains(local.litellm_code_execution_irsa_targets, each.key) ? local.litellm_code_execution_policy_statements : [],
         ) : merge(
         {
           Sid      = stmt.sid

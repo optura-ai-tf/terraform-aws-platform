@@ -6,6 +6,23 @@ form `aws/platform/vX.Y.Z`.
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-11
+
+### Added
+
+- **`litellm_code_execution_pod_identity_roles` and
+  `litellm_code_execution_irsa_roles`** name the roles that get
+  `litellm_code_execution_enabled`'s statements, such as `["intent"]` for a
+  gateway that reuses Intent's role. Default `null` keeps the `litellm` entry,
+  so existing callers see no change. A plan fails if a named role is not one
+  this module creates (a managed `pod_identity_roles` key, `intent` when
+  `bedrock_enabled`, or an `irsa_roles` key), reuses a built-in Sid, or is set
+  while `litellm_code_execution_enabled` is off.
+- **`cni_warm_ip_target` and `cni_minimum_ip_target`** set the VPC CNI's
+  `WARM_IP_TARGET` and `MINIMUM_IP_TARGET`. Both default to `null`, which keeps
+  the CNI default and sends no new configuration. Setting them changes the
+  `vpc-cni` add-on in place; nodes are not replaced.
+
 ## 0.9.0 — 2026-12-08
 
 ### Added

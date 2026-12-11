@@ -4,8 +4,10 @@
 # stands alone. Pod isolation adds the custom-networking keys that route pod
 # ENIs onto the secondary-CIDR subnets named by the per-AZ ENIConfigs
 # (ENI_CONFIG_LABEL_DEF matches an ENIConfig by the node's zone label). Prefix
-# delegation adds ENABLE_PREFIX_DELEGATION on its own axis. With every fragment
-# empty the CNI keeps its defaults, so configuration_values stays null.
+# delegation adds ENABLE_PREFIX_DELEGATION on its own axis. The IP targets
+# override WARM_PREFIX_TARGET when prefix delegation is on, but allocation is
+# still in /28 prefixes (16 IPs). With every fragment empty the CNI keeps its
+# defaults, so configuration_values stays null.
 locals {
   vpc_cni_env = merge(
     var.pod_isolation_enabled ? {
@@ -26,6 +28,8 @@ locals {
       # minimum whenever prefix delegation is enabled.
       WARM_PREFIX_TARGET = "1"
     } : {},
+    var.cni_warm_ip_target != null ? { WARM_IP_TARGET = tostring(var.cni_warm_ip_target) } : {},
+    var.cni_minimum_ip_target != null ? { MINIMUM_IP_TARGET = tostring(var.cni_minimum_ip_target) } : {},
   )
 
   vpc_cni_config = merge(
